@@ -826,7 +826,11 @@ $('cfgSave').onclick = async () => {
     $('setup').classList.add('hidden'); toast(r.created ? '✓ Connected · your Sheet is ready' : '✓ Connected');
     flushQueue();
   } catch (e) {
-    $('cfgErr').textContent = e && e.auth ? 'The key was not accepted. Open 📱 Connect phone app in your Sheet again and copy the new code.' : String(e);
+    $('cfgErr').textContent = e && e.auth ? 'The key was not accepted. Open 📱 Connect phone app in your Sheet again and copy the new code.'
+      : !navigator.onLine ? 'You are offline. Connect to the internet and try again.'
+      : /failed to fetch|load failed|network error/i.test(String(e))
+        ? 'Could not reach your script. The Web app URL in this code may be an old or deleted deployment: in your Sheet open 📱 Connect phone app, paste the URL from Deploy → Manage deployments, and copy the new code.'
+      : String(e);
   }
   btn.disabled = false; btn.textContent = 'Connect';
 };
