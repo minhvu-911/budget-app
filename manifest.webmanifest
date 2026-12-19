@@ -1,7 +1,7 @@
 {
   "id": "./?app=mybudget-saving",
-  "name": "My Budget",
-  "short_name": "Budget",
+  "name": "BudgetMama",
+  "short_name": "BMM",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
