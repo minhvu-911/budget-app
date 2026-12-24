@@ -228,6 +228,9 @@
   .list-item.sel { background: var(--plum-soft); margin: 0 -14px; padding: 11px 14px; }
   .list-item[data-id], .list-item.cat-row, .list-item.grp { cursor: pointer; transition: opacity .15s; }
   .list-item[data-id]:active, .list-item.cat-row:active, .list-item.grp:active { opacity: .55; }
+  .list-item.grp .between { flex-wrap: wrap; gap: 0 8px; }           /* long amounts (VND) go to a second line, the dates stay readable */
+  .list-item.grp .amt { margin-left: auto; }
+  .list-item.grp .net { color: var(--plum); font-size: 12px; margin-right: 8px; }
   .list-item.grp .go { color: var(--muted); font-size: 20px; font-weight: 600; line-height: 1; }
   .list-item .ic { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 19px; flex-shrink: 0; }
   .list-item .mid { flex: 1; min-width: 0; }
@@ -1574,10 +1577,12 @@ function groupsHtml(list, grp) {                           // list is newest fir
   const rows = [...groups.values()].map(g => Object.assign(g, { r: sums(g.items) }));
   const top = Math.max(1, ...rows.map(g => g.r.e));
   return '<div class="day-card" style="margin-top:12px">' + rows.map(g => {
-    const r = g.r, n = g.items.length;
+    const r = g.r, n = g.items.length, b = r.i - r.e;
+    // Net balance = income − expense, as in Reports. Left out for one category, where it would mean nothing
+    const net = S.catFilter || !(r.i || r.e) ? '' : '<span class="net">Net ' + (b > 0 ? '+' : '') + money(b) + '</span>';
     const more = [r.i ? '<span class="inc">+' + money(r.i) + '</span>' : '', r.sav ? '<span class="sav">' + (r.sav > 0 ? '→' : '←') + money(Math.abs(r.sav)) + '</span>' : ''].filter(Boolean).join(' · ');
     return '<div class="list-item grp" role="button" data-g="' + grp + '" data-k="' + g.k + '"' + (g.w ? ' data-to="' + g.w.to + '"' : '') + '><div class="mid">' +
-      '<div class="between"><span class="t">' + (g.w ? weekLabel(g.w) : grp === 'month' ? mLabel(g.k) : g.k) + '</span><span class="amt num exp">' + (r.e ? '−' + money(r.e) : '') + '</span></div>' +
+      '<div class="between"><span class="t">' + (g.w ? weekLabel(g.w) : grp === 'month' ? mLabel(g.k) : g.k) + '</span><span class="amt num">' + net + '<span class="exp">' + (r.e ? '−' + money(r.e) : '') + '</span></span></div>' +
       (r.e ? '<div class="bar"><i style="width:' + (r.e / top * 100).toFixed(1) + '%;background:var(--exp)"></i></div>' : '') +
       '<div class="between s num"><span>' + n + (n === 1 ? ' entry' : ' entries') + '</span><span>' + more + '</span></div></div><span class="go">›</span></div>';
   }).join('') + '</div>';
