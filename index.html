@@ -56,6 +56,7 @@
   .topbar { display: flex; align-items: center; justify-content: space-between; margin: 2px 2px 14px; gap: 8px; }
   .brand { font-size: 13px; font-weight: 800; letter-spacing: .2em; color: var(--plum); }
   .pending { font-size: 11px; font-weight: 700; background: var(--warn); color: #fff; padding: 4px 9px; border-radius: 999px; margin-left: 6px; }
+  .pending.bad { background: var(--exp); }
 
   .seg { display: flex; background: var(--plum-soft); border-radius: 999px; padding: 4px; }
   .seg button { flex: 1; padding: 9px 16px; border-radius: 999px; color: var(--plum); font-weight: 600; font-size: 14px; transition: .15s; }
@@ -514,7 +515,6 @@ function callT(ms, fn, ...args) {
     throw e;
   });
 }
-const call = (fn, ...args) => callT(30000, fn, ...args);
 // Short id of the connected Sheet → keeps each Sheet's offline cache / queue apart on one device
 function ukeyOf(cfg) {
   let h = 0x811c9dc5; const s = cfg ? cfg.url : 'none';
@@ -542,7 +542,8 @@ const genId = () => Array.from(crypto.getRandomValues(new Uint8Array(8))).map(b 
 // ---------- LOCAL DATA STORE ----------
 // The app loads everything once (bootstrap) and keeps it here; tabs/months are filtered locally.
 let UKEY = ukeyOf(getCfg());
-let CKEY = 'mybudget.saving.cache.' + UKEY;
+const OLD_CKEY = 'mybudget.saving.cache.', OLD_QKEY = 'mybudget.saving.queue.';   // keys of the previous app version
+let CKEY = 'mybudget.fast.cache.' + UKEY;
 const decode = x => ({ id: String(x[0]), date: x[1], type: TYPES[x[2]] || EXP, cat: x[3], amount: x[4], note: x[5] || '', ts: x[6] || 0,
   purpose: x[7] || '', to: x[8] || '' });
 const encode = t => [t.id, t.date, TYPES.indexOf(t.type), t.cat, t.amount, t.note, t.ts || 0, t.purpose || '', t.to || ''];
@@ -607,11 +608,13 @@ function applyData(r) {
   S.budRows = r.budgets || [];
   if (r.sheetUrl) { S.sheetUrl = r.sheetUrl; S.sheetName = r.sheetName || 'My Budget'; }
   renderAcct();
-  mergeQueue(); sortAll();
+  sortAll();
 }
-function mergeQueue() {
-  const ids = new Set(S.all.map(t => t.id));
-  qGet().forEach(t => { if (!ids.has(t.id)) S.all.push(Object.assign({}, t, { pending: true })); });
+// Fresh data from the Sheet + every change that has not reached the Sheet yet
+function applyServer(r) {
+  applyData(r);
+  qGet().forEach(op => applyOp(op));
+  sortAll();
 }
 function renderAcct() {
   if (!S.sheetUrl) return;
@@ -639,13 +642,9 @@ function openCurrency() {
       '<div class="btn-row"><button class="btn" id="cuCancel">Cancel</button><button class="btn primary" id="cuSave"' + (pick === S.curCode ? ' disabled' : '') + '>Save</button></div></div>';
     bg.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { pick = b.dataset.k; draw(); });
     bg.querySelector('#cuCancel').onclick = () => bg.remove();
-    bg.querySelector('#cuSave').onclick = async () => {
-      const btn = bg.querySelector('#cuSave'); btn.disabled = true; btn.textContent = 'Updating your Sheet…';
-      try {
-        const r = await callT(180000, 'setCurrency', pick);
-        S.currency = r.currency; S.curCode = r.curCode; applyCur(); saveCache(); renderAcct(); rerender();
-        bg.remove(); toast('✓ Currency: ' + r.curCode);
-      } catch (e) { btn.disabled = false; btn.textContent = 'Save'; toast(isNetErr(e) ? 'Changing currency needs an internet connection' : String(e), 'err'); }
+    bg.querySelector('#cuSave').onclick = () => {
+      commit('setCurrency', pick);
+      renderAcct(); rerender(); bg.remove(); toast('✓ Currency: ' + pick);
     };
   };
   draw();
@@ -656,10 +655,10 @@ function saveCache() {
   try {
     localStorage.setItem(CKEY, JSON.stringify({ categories: S.cats, currency: S.currency, curCode: S.curCode, at: S.lastSync,
       sheetName: S.sheetName, sheetUrl: S.sheetUrl,
-      tx: S.all.filter(t => !t.pending).map(encode), budgets: S.budRows }));
+      tx: S.all.map(encode), budgets: S.budRows }));
   } catch (e) {}
 }
-function loadCache() { try { return JSON.parse(localStorage.getItem(CKEY) || 'null'); } catch (e) { return null; } }
+function loadCache() { try { return JSON.parse(localStorage.getItem(CKEY) || localStorage.getItem(OLD_CKEY + UKEY) || 'null'); } catch (e) { return null; } }
 function txBetween(from, to) { return (S.all || []).filter(t => (!from || t.date >= from) && (!to || t.date <= to)); }
 function monthTx(mk) { const d = parse(mk + '-01'); return txBetween(key(d), key(new Date(d.getFullYear(), d.getMonth() + 1, 0))); }
 function budgetsFor(mk) {   // mirror of server getBudgets()
@@ -680,7 +679,6 @@ function applyBudgetSave(month, total, cats) {   // mirror of server saveBudgets
   S.budRows = S.budRows.filter(r => r[0] !== scope || isSaveKey(r[1]));   // saving targets are kept
   if (total !== null && total >= 0) S.budRows.push([scope, TOTAL_KEY, total]);
   Object.keys(cats || {}).forEach(k => S.budRows.push([scope, k, cats[k]]));
-  saveCache();
 }
 
 // Saving targets (Budgets rows): Category SAVING = total, SAVING:P:<purpose>, SAVING:M:<place>;
@@ -708,7 +706,6 @@ function savTargetsFor(scope, exact) {
 function applySavTargets(scope, targets) {   // mirror of server saveSavingTargets()
   S.budRows = S.budRows.filter(r => !(isSaveKey(r[1]) && r[0] === scope));
   Object.keys(targets).forEach(k => S.budRows.push([scope, k, targets[k]]));
-  saveCache();
 }
 
 // ---------- SYNC ----------
@@ -716,23 +713,26 @@ function setSpin(on) { $('syncBtn').classList.toggle('spin', on); }
 async function refresh(manual) {
   if (S.refreshing) return;
   S.refreshing = true; setSpin(true);
-  try {
-    await flushQueue();
-    const first = !S.all;
-    if (first) $('grid').innerHTML = '<div class="loading">Loading…<br><small>First time? Building your budget Sheet — this can take up to a minute.</small></div>';
-    let tz = '';
-    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-    const r = await callT(first ? 120000 : 60000, 'bootstrap', tz);   // 60 s: the one-time Saving upgrade rebuilds the sheets
-    applyData(r); S.lastSync = Date.now(); saveCache();
-    if (r.created) toast('✓ Your budget Sheet is ready');
-    else if (r.upgraded) toast('✓ Saving added to your Sheet');
-    rerender();
-    if (manual) toast('✓ Up to date');
-  } catch (e) {
-    if (!S.all) $('grid').innerHTML = '<div class="empty">' + (isNetErr(e) ? 'You are offline.' : 'Error: ' + esc(e)) + '</div>';
-    else if (manual) toast(isNetErr(e) ? 'Offline — showing saved data' : String(e), isNetErr(e) ? 'off' : 'err');
-  }
+  await exclusive(async () => {
+    try {
+      await flushOps();
+      const first = !S.all;
+      if (first) $('grid').innerHTML = '<div class="loading">Loading…<br><small>First time? Building your budget Sheet — this can take up to a minute.</small></div>';
+      let tz = '';
+      try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
+      const r = await callT(first ? 120000 : 60000, 'bootstrap', tz);   // 60 s: the one-time Saving upgrade rebuilds the sheets
+      applyServer(r); S.lastSync = Date.now(); saveCache();
+      if (r.created) toast('✓ Your budget Sheet is ready');
+      else if (r.upgraded) toast('✓ Saving added to your Sheet');
+      rerender();
+      if (manual) { const n = qGet().length; toast(n ? n + ' change' + (n > 1 ? 's' : '') + ' still waiting to reach your Sheet' : '✓ Up to date', n ? 'off' : ''); }
+    } catch (e) {
+      if (!S.all) $('grid').innerHTML = '<div class="empty">' + (isNetErr(e) ? 'You are offline.' : 'Error: ' + esc(e)) + '</div>';
+      else if (manual) toast(isNetErr(e) ? 'Offline — showing saved data' : String(e), isNetErr(e) ? 'off' : 'err');
+    }
+  });
   S.refreshing = false; setSpin(false);
+  flushQueue();                                            // changes made while the Sheet was loading
 }
 function rerender() {
   renderGrid();
@@ -743,45 +743,184 @@ function rerender() {
 $('syncBtn').onclick = () => refresh(true);
 // Refresh quietly when you come back to the app after a while
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && Date.now() - S.lastSync > 120000) refresh(false);
+  if (document.visibilityState !== 'visible' || !getCfg() || setupOpen()) return;
+  if (Date.now() - S.lastSync > 120000) refresh(false); else flushQueue();
 });
 
-// ---------- OFFLINE QUEUE ----------
-let QKEY = 'mybudget.saving.queue.' + UKEY;
-let memQueue = [];
-function qGet() { try { return JSON.parse(localStorage.getItem(QKEY) || '[]'); } catch (e) { return memQueue; } }
-function qSet(q) { memQueue = q; try { localStorage.setItem(QKEY, JSON.stringify(q)); } catch (e) {} updatePending(); }
+// ---------- CHANGES (saved on this phone first, sent to the Sheet afterwards) ----------
+// commit() = apply the change locally + put it in a queue; nobody waits for Google.
+// The queue is sent strictly in order (a rename must not overtake the entries before it). Every action can
+// safely be sent twice: adds are de-duplicated by ID, deletes accept "not found", the others replace the whole value.
+// op = { oid, fn, args, at, tries, err }   err = the Sheet refused it → skipped until the user retries or discards it
+let QKEY = 'mybudget.fast.queue.' + UKEY;
+let memQueue = null;                                       // only used when this phone's storage is full
+function qGet() { if (memQueue) return memQueue.slice(); try { return JSON.parse(localStorage.getItem(QKEY) || '[]'); } catch (e) { return []; } }
+function qSet(q) {
+  try { localStorage.setItem(QKEY, JSON.stringify(q)); memQueue = null; }
+  catch (e) { memQueue = q; toast('Phone storage is full: keep the app open until everything is synced', 'err'); }
+  updatePending();
+}
+const qDrop = oid => qSet(qGet().filter(o => o.oid !== oid));
+const qPatch = (oid, p) => qSet(qGet().map(o => o.oid === oid ? Object.assign({}, o, p) : o));
+const newOp = (fn, args) => ({ oid: genId(), fn: fn, args: args, at: Date.now() });
 const isNetErr = e => !navigator.onLine || /network|connection|http 0|failed to fetch|load failed|timeout|offline|aborted/i.test(String(e));
-function updatePending() {
-  const n = qGet().length;
-  $('pending').classList.toggle('hidden', !n);
-  $('pending').textContent = '⟳ ' + n + ' to sync';
-}
-let flushing = false;
-async function flushQueue(manual) {
-  if (flushing) return;
-  const q = qGet();
-  if (!q.length) return;
-  if (!navigator.onLine) { if (manual) toast('Still offline — will sync automatically', 'off'); return; }
-  flushing = true; let done = 0;
-  for (const t of q) {
-    try {
-      await callT(20000, 'addTransaction', t); done++;
-      qSet(qGet().filter(x => x.id !== t.id));
-      const x = S.all && S.all.find(a => a.id === t.id); if (x) delete x.pending;
-    } catch (e) {
-      if (isNetErr(e) || /unauthorized|not connected/i.test(String(e))) break;   // keep it for later
-      toast('Could not sync "' + t.cat + '": ' + e, 'err');          // invalid entry: drop it so the queue keeps moving
-      qSet(qGet().filter(x => x.id !== t.id));
-      if (S.all) S.all = S.all.filter(a => a.id !== t.id);
-    }
+// Not the entry's fault (network, key, Google error page) → keep it and try again later
+const isTempErr = e => isNetErr(e) || (e && e.auth) || /unauthorized|not connected|unexpected reply/i.test(String(e));
+// Refused by the script's own checks → trying again cannot help
+const isFinalErr = e => /transaction not found|invalid (date|month|target)|unknown (action|entry|category|currency)|must be (greater|different)|please pick|pick (the|where)|missing data|needs a name|cannot start|reserved name|used twice/i.test(String(e));
+const setupOpen = () => !$('setup').classList.contains('hidden');
+
+const carryPartner = t => t.id.slice(0, -1) + (t.type === COUT ? 'i' : 'o');
+// Same effect as the server action, on the local data
+function applyOp(op, live) {
+  if (!S.all) return;
+  const a = op.args;
+  if (op.fn === 'addTransaction') { if (!S.all.some(x => x.id === a[0].id)) S.all.push(Object.assign({}, a[0])); }
+  else if (op.fn === 'updateTransaction') { const x = S.all.find(t => t.id === a[0]); if (x) Object.assign(x, a[1]); }
+  else if (op.fn === 'deleteTransaction') {
+    const x = S.all.find(t => t.id === a[0]), other = x && isCarry(x.type) ? carryPartner(x) : null;   // both halves of a carry
+    S.all = S.all.filter(t => t.id !== a[0] && t.id !== other);
   }
-  flushing = false;
-  if (done) { saveCache(); toast('✓ Synced ' + done + ' offline entr' + (done > 1 ? 'ies' : 'y')); if (S.tab !== 'input') rerender(); }
+  else if (op.fn === 'saveBudgets') applyBudgetSave(a[0], a[1], a[2]);
+  else if (op.fn === 'saveSavingTargets') applySavTargets(a[0], a[1]);
+  else if (op.fn === 'saveCategoryList') applyCatList(a[0], a[1], a[2] || {}, live);
+  else if (op.fn === 'setCurrency') { S.curCode = a[0]; S.currency = CURS[a[0]][0]; applyCur(); renderAcct(); }
 }
-window.addEventListener('online', () => flushQueue());
+// Two changes that write the same thing: a newer one makes a refused older one pointless
+const sameTarget = (o, n) => (o.fn === n.fn && ['updateTransaction', 'saveBudgets', 'saveSavingTargets'].indexOf(o.fn) >= 0 && (o.args[0] || '') === (n.args[0] || '')) ||
+  (n.fn === 'setCurrency' && o.fn === n.fn) || (n.fn === 'deleteTransaction' && o.fn === 'updateTransaction' && o.args[0] === n.args[0]);
+function commit(fn, ...args) {
+  const op = newOp(fn, args);
+  let q = qGet();
+  // Editing / deleting an entry the Sheet refused to add: correct the original instead of sending a second change
+  const bad = q.find(o => o.err && o.fn === 'addTransaction' && o.args[0].id === args[0]);
+  if (bad && fn === 'updateTransaction') q = q.map(o => o === bad ? newOp(bad.fn, [Object.assign({}, bad.args[0], args[1])]) : o);
+  else if (bad && fn === 'deleteTransaction') q = q.filter(o => o !== bad);
+  else {
+    // A refused category list still holds renames → try it again before the new one
+    q = q.filter(o => !(o.err && sameTarget(o, op)))
+      .map(o => o.err && fn === 'saveCategoryList' && o.fn === fn ? Object.assign({}, o, { err: '', tries: 0 }) : o).concat([op]);
+  }
+  qSet(q);
+  applyOp(op, true); if (S.all) sortAll();
+  saveCache();
+  flushQueue();
+}
+// Save a category list. Renames that feed each other (A→B with B→C, or a swap) would go wrong if the same request
+// arrives twice (browsers resend after a dropped connection), so those go through temporary names in two steps.
+function commitCats(type, list, ren) {
+  if (Object.keys(ren).some(o => Object.values(ren).indexOf(o) >= 0)) {
+    const toTmp = {}, fromTmp = {}, back = {};
+    Object.keys(ren).forEach((o, i) => { const t = 'Renaming ' + genId().slice(0, 6) + ' ' + (i + 1); toTmp[o] = t; fromTmp[t] = ren[o]; back[ren[o]] = t; });
+    commit('saveCategoryList', type, list.map(c => back[c.name] ? Object.assign({}, c, { name: back[c.name] }) : c), toTmp);
+    ren = fromTmp;
+  }
+  commit('saveCategoryList', type, list, ren);
+}
+function updatePending() {
+  const q = qGet(), bad = q.filter(o => o.err).length;
+  $('pending').classList.toggle('hidden', !q.length);
+  $('pending').classList.toggle('bad', !!bad);
+  $('pending').textContent = bad ? '⚠ ' + bad + ' not synced' : '⟳ ' + q.length + ' to sync';
+}
+const pendingIds = () => new Set(qGet().filter(o => /Transaction$/.test(o.fn)).map(o => o.fn === 'addTransaction' ? o.args[0].id : o.args[0]));
+
+function clearMarks() {                                    // Calendar: drop "not synced" from rows that just arrived
+  const ids = pendingIds();
+  document.querySelectorAll('.list-item[data-id] .pend').forEach(p => { if (!ids.has(p.closest('[data-id]').dataset.id)) p.remove(); });
+}
+
+// Only one conversation with the script at a time: loading must never overwrite a change that is being sent
+let netLock = null;
+async function exclusive(fn) {
+  while (netLock) await netLock;
+  let release;
+  netLock = new Promise(r => release = r);
+  try { return await fn(); } finally { netLock = null; release(); }
+}
+// Sends the queue, oldest first. Stops at the first temporary problem and keeps the rest for later.
+async function flushOps() {
+  let late = 0;
+  for (;;) {
+    const op = qGet().find(o => !o.err);
+    if (!op || !navigator.onLine || !getCfg()) break;
+    try {
+      await callT(op.fn === 'setCurrency' ? 180000 : 60000, op.fn, ...op.args);
+    } catch (e) {
+      const gone = op.fn === 'deleteTransaction' && /transaction not found/i.test(String(e));   // already deleted = done
+      if (!gone) {
+        if (isTempErr(e)) break;
+        const tries = (op.tries || 0) + 1;
+        if (!isFinalErr(e) && tries < 5) { qPatch(op.oid, { tries: tries }); break; }
+        qPatch(op.oid, { tries: tries, err: String(e) });
+        toast('Your Sheet refused a change — see “⚠ not synced” in the Add tab', 'err');
+        continue;
+      }
+    }
+    qDrop(op.oid);
+    clearMarks();
+    if (Date.now() - op.at > 60000) late++;
+  }
+  if (late) toast('✓ Synced ' + late + ' waiting change' + (late > 1 ? 's' : ''));
+}
+function flushQueue() {
+  if (netLock || !navigator.onLine || !getCfg() || setupOpen() || !qGet().some(o => !o.err)) return Promise.resolve();
+  return exclusive(flushOps);
+}
+window.addEventListener('online', () => { if (S.all) flushQueue(); else if (getCfg() && !setupOpen()) refresh(false); });
 setInterval(() => flushQueue(), 30000);
-$('pending').onclick = () => flushQueue(true);
+$('pending').onclick = () => openPending();
+
+// List of the changes that are not in the Sheet yet
+function describeOp(o) {
+  const a = o.args, tx = t => t ? t.type + ' · ' + t.cat + ' · ' + money(t.amount) + ' · ' + dmy(t.date) : 'entry';
+  switch (o.fn) {
+    case 'addTransaction': return ['Add', tx(a[0])];
+    case 'updateTransaction': return ['Edit', tx(a[1])];
+    case 'deleteTransaction': return ['Delete', 'an entry'];
+    case 'saveBudgets': return ['Budget', a[0] ? mLabel(a[0]) : 'every month'];
+    case 'saveSavingTargets': return ['Saving targets', a[0] === '' ? 'every month' : a[0] === ALL_KEY ? 'all time' : a[0]];
+    case 'saveCategoryList': return ['Categories', a[0]];
+    default: return ['Currency', String(a[0])];
+  }
+}
+function openPending() {
+  const bg = document.createElement('div');
+  bg.className = 'sheet-bg';
+  const draw = () => {
+    const q = qGet();
+    if (!q.length) return bg.remove();
+    bg.innerHTML = '<div class="sheet"><div class="grab"></div><h3 style="color:var(--plum)">Not in your Sheet yet</h3>' +
+      '<div class="hint" style="margin-bottom:8px">Saved on this phone. Sent automatically while the app is open and online.' +
+      (navigator.onLine ? '' : ' <b>You are offline now.</b>') + '</div>' +
+      q.slice(0, 50).map(o => { const d = describeOp(o); return '<div class="ce-row"><span class="n" style="cursor:default">' + esc(d[0]) + '<small>' + esc(d[1]) + '</small>' +
+        (o.err ? '<small class="exp">⚠ ' + esc(o.err) + '</small>' : '') + '</span>' +
+        (o.err ? '<button class="link" data-retry="' + o.oid + '">Retry</button><button class="link exp" data-drop="' + o.oid + '">Discard</button>' : '') + '</div>'; }).join('') +
+      (q.length > 50 ? '<div class="hint">…and ' + (q.length - 50) + ' more</div>' : '') +
+      '<div class="btn-row"><button class="btn" id="pqClose">Close</button><button class="btn primary" id="pqSync">Sync now</button></div></div>';
+    bg.querySelector('#pqClose').onclick = () => bg.remove();
+    bg.querySelector('#pqSync').onclick = async e => {
+      if (!navigator.onLine) return toast('Still offline — will sync automatically', 'off');
+      e.target.disabled = true; e.target.textContent = 'Syncing…';
+      await exclusive(flushOps);
+      if (bg.isConnected) { draw(); if (qGet().some(o => !o.err)) toast('Could not reach your Sheet — will try again', 'off'); }
+    };
+    bg.querySelectorAll('[data-retry]').forEach(b => b.onclick = async () => {
+      qPatch(b.dataset.retry, { err: '', tries: 0 }); b.disabled = true; b.textContent = '…';
+      await exclusive(flushOps); if (bg.isConnected) draw();
+    });
+    bg.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => {
+      const o = qGet().find(x => x.oid === b.dataset.drop); if (!o) return draw();
+      if (!confirm('Discard this change? It is not in your Sheet and will be lost.')) return;
+      qDrop(o.oid);
+      if (o.fn === 'addTransaction') { S.all = S.all.filter(t => t.id !== o.args[0].id); saveCache(); rerender(); }
+      draw(); refresh(false);                              // back to what the Sheet says
+    });
+  };
+  draw();
+  bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
+  document.body.appendChild(bg);
+}
 
 // ---------- CONNECT SCREEN ----------
 function openSetup(msg) {
@@ -815,14 +954,24 @@ $('cfgSave').onclick = async () => {
   const btn = $('cfgSave'); btn.disabled = true; btn.textContent = 'Connecting…'; $('cfgErr').textContent = '';
   try {
     let tz = ''; try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-    const r = await api({ url, key: k }, 120000, 'bootstrap', [tz]);
-    const prev = getCfg();
-    setCfg({ url, key: k });
-    if (!prev || prev.url !== url) {                       // another Sheet: use its own cache / queue
-      UKEY = ukeyOf({ url }); CKEY = 'mybudget.saving.cache.' + UKEY; QKEY = 'mybudget.saving.queue.' + UKEY;
-      updatePending();
-    }
-    applyData(r); S.lastSync = Date.now(); saveCache(); rerender();
+    const r = await exclusive(async () => {
+      const r = await api({ url, key: k }, 120000, 'bootstrap', [tz]);
+      const prev = getCfg(), waiting = qGet();
+      let move = [];
+      if (prev && prev.url !== url && waiting.length) {
+        if (r.sheetUrl && r.sheetUrl === S.sheetUrl) { move = waiting; qSet([]); }   // same Sheet, new Web app URL
+        else if (!confirm(waiting.length + ' change(s) have not reached your previous Sheet yet. They stay on this phone and are only sent if you connect to that Sheet again.\n\nSwitch Sheet anyway?')) return null;
+      }
+      setCfg({ url, key: k });
+      if (!prev || prev.url !== url) {                     // another Sheet: use its own cache / queue
+        UKEY = ukeyOf({ url }); CKEY = 'mybudget.fast.cache.' + UKEY; QKEY = 'mybudget.fast.queue.' + UKEY;
+        if (move.length) qSet(qGet().concat(move));
+        updatePending();
+      }
+      applyServer(r); S.lastSync = Date.now(); saveCache(); rerender();
+      return r;
+    });
+    if (!r) { btn.disabled = false; btn.textContent = 'Connect'; return; }
     $('setup').classList.add('hidden'); toast(r.created ? '✓ Connected · your Sheet is ready' : '✓ Connected');
     flushQueue();
   } catch (e) {
@@ -842,12 +991,25 @@ async function init() {
   S.period.anchor = new Date(); S.period.anchor.setDate(1);
   S.b.anchor = new Date(); S.b.anchor.setDate(1);
   S.sv.anchor = new Date(); S.sv.anchor.setDate(1);
-  updatePending();
   const c = loadCache();
   if (c && c.tx) { applyData(c); S.lastSync = c.at || 0; }   // show saved data instantly…
+  importOldQueue();
+  updatePending();
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});   // ask iOS to keep unsent changes
   setType(EXP);
   if (!getCfg()) { openSetup(); return; }
   refresh(false);                                          // …then fetch fresh data in the background
+}
+// Entries the previous app version had saved offline but not sent
+function importOldQueue() {
+  let old = [];
+  try { old = JSON.parse(localStorage.getItem(OLD_QKEY + UKEY) || '[]'); } catch (e) {}
+  if (!old.length) return;
+  const ops = old.map(t => newOp('addTransaction', [{ id: t.id, ts: t.ts, date: t.date, type: t.type, cat: t.cat, amount: t.amount, note: t.note, purpose: t.purpose, to: t.to }]));
+  qSet(ops.concat(qGet()));
+  if (memQueue) return;                                    // storage full: leave the old copy where it is
+  try { localStorage.removeItem(OLD_QKEY + UKEY); } catch (e) {}
+  ops.forEach(o => applyOp(o)); if (S.all) { sortAll(); saveCache(); }
 }
 // Offline support: the service worker keeps a copy of the app so it opens without internet
 if ('serviceWorker' in navigator) {
@@ -970,12 +1132,7 @@ $('date').onchange = () => { updateWeekday(); updateHint(); };
 $('amount').addEventListener('input', () => { if (S.type === SAV && S.kind === MOV && S.moveBy === 'purpose') updateHint(); });
 
 function resetForm() { $('amount').value = ''; $('note').value = ''; }
-function addLocal(t, pending) {
-  if (!S.all) return;
-  S.all.push(Object.assign({}, t, pending ? { pending: true } : {}));
-  sortAll(); saveCache();
-}
-$('submit').onclick = async () => {
+$('submit').onclick = () => {
   const amount = Math.round(parseMoney($('amount').value) * 100) / 100;
   const sv = S.type === SAV, type = sv ? (S.kind === MOV && S.moveBy === 'purpose' ? MOVP : S.kind) : S.type;
   const cat = S.selected[gType()];
@@ -986,29 +1143,15 @@ $('submit').onclick = async () => {
   if (!t.cat) return toast(type === MOVP ? 'Pick the purpose to move from' : sv ? 'Pick where it is kept' : 'Pick a category', 'err');
   if ((type === MOV || type === MOVP) && !t.to) return toast(type === MOVP ? 'Pick the purpose it moves to' : 'Pick where it moves to', 'err');
   if (!savWarnings(t)) return;
-  const btn = $('submit'); btn.disabled = true;
-  try {
-    if (S.editing) {
-      await call('updateTransaction', S.editing, t);
-      const x = S.all && S.all.find(a => a.id === S.editing);
-      if (x) { Object.assign(x, t); sortAll(); saveCache(); }
-      toast('✓ Updated'); endEdit();
-    } else {
-      t.id = genId(); t.ts = Date.now();
-      let queued = !navigator.onLine;
-      if (!queued) {
-        try { await callT(20000, 'addTransaction', t); }
-        catch (e) { if (!isNetErr(e)) throw e; queued = true; }
-      }
-      if (queued) { qSet(qGet().concat([t])); toast('Saved offline · syncs when you are back online', 'off'); }
-      else toast('✓ Saved ' + money(amount) + ' · ' + t.cat + (t.to ? ' → ' + t.to : ''));
-      addLocal(t, queued);
-    }
-    resetForm(); updateHint();
-  } catch (e) {
-    toast(S.editing && isNetErr(e) ? 'Editing needs an internet connection' : String(e), 'err');
+  if (S.editing) {
+    commit('updateTransaction', S.editing, t);
+    toast('✓ Updated'); endEdit();
+  } else {
+    t.id = genId(); t.ts = Date.now();
+    commit('addTransaction', t);
+    toast('✓ Saved ' + money(amount) + ' · ' + t.cat + (t.to ? ' → ' + t.to : ''));
   }
-  btn.disabled = false;
+  resetForm(); updateHint();
 };
 
 // Warnings (not blocks): saving more than is left this month / taking out more than a fund or place holds
@@ -1028,7 +1171,6 @@ function savWarnings(t) {
   return confirm('⚠ ' + msgs.join('\n') + '\n\nSave anyway?');
 }
 function startEdit(tx) {
-  if (tx.pending) return toast('This entry is still waiting to sync', 'off');
   if (isCarry(tx.type)) return undoCarry(tx);
   S.editing = tx.id;
   setTab('input');
@@ -1050,13 +1192,10 @@ function endEdit() {
   $('submit').textContent = 'Save';
 }
 $('cancelEdit').onclick = () => { endEdit(); resetForm(); setTab('history'); };
-$('delBtn').onclick = async () => {
+$('delBtn').onclick = () => {
   if (!S.editing || !confirm('Delete this transaction?')) return;
-  try {
-    await call('deleteTransaction', S.editing);
-    S.all = S.all.filter(a => a.id !== S.editing); saveCache();
-    toast('Deleted'); endEdit(); resetForm(); setTab('history');
-  } catch (e) { toast(isNetErr(e) ? 'Deleting needs an internet connection' : String(e), 'err'); }
+  commit('deleteTransaction', S.editing);
+  toast('Deleted'); endEdit(); resetForm(); setTab('history');
 };
 
 // ---------- TABS ----------
@@ -1201,6 +1340,7 @@ function renderHistory(fromSearch) {
     if (ds.sav) tot.push('<span class="sav">' + (ds.sav > 0 ? '→' : '←') + money(Math.abs(ds.sav)) + '</span>');
     html += '<div class="day-head"><span class="d">' + nice(d.date) + '</span><span class="tot num">' + tot.join(' · ') +
       '</span></div><div class="day-card">';
+    const waiting = pendingIds();
     d.items.forEach(t => {
       const c = t.type === MOVP ? catInfo(PUR, t.to) : catInfo(t.type, t.cat), sv = isSav(t.type);
       const label = isCarry(t.type) ? esc(t.note || 'Carried over') : !sv ? esc(t.cat) : t.type === MOV || t.type === MOVP ? esc(t.cat) + ' → ' + esc(t.to) : esc(t.cat);
@@ -1208,7 +1348,7 @@ function renderHistory(fromSearch) {
       const sub = isCarry(t.type) ? 'Leftover · moves Free to spend only' : [sv && t.purpose && t.type !== MOVP ? esc(catInfo(PUR, t.purpose).icon + ' ' + t.purpose) : '', t.note ? esc(t.note) : ''].filter(Boolean).join(' · ');
       const sign = t.type === CIN ? '+' : t.type === COUT ? '−' : t.type === INC ? '+' : t.type === EXP ? '−' : t.type === SAV ? '→' : t.type === WDR ? '←' : t.type === XTR ? '★' : t.type === MOV || t.type === MOVP ? '⇄' : '≈';
       html += '<div class="list-item" data-id="' + esc(t.id) + '">' + icon(c) + '<div class="mid"><div class="t">' + label + tag +
-        (t.pending ? '<span class="pend">⟳ not synced</span>' : '') + '</div>' +
+        (waiting.has(t.id) ? '<span class="pend">⟳ not synced</span>' : '') + '</div>' +
         (sub ? '<div class="s">' + sub + '</div>' : '') + '</div><div class="amt num ' + (t.type === EXP ? 'exp' : t.type === INC ? 'inc' : isCarry(t.type) ? 'carry' : 'sav') + '"' +
         (t.type === MOV || t.type === MOVP || t.type === VAL ? ' style="opacity:.75"' : '') + '>' + sign + money(t.amount) + '</div></div>';
     });
@@ -1456,7 +1596,7 @@ function openCarry(mk) {
   bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
   document.body.appendChild(bg);
   $('caCancel').onclick = () => bg.remove();
-  $('caSave').onclick = async () => {
+  $('caSave').onclick = () => {
     const amount = Math.round(parseMoney($('caAmt').value) * 100) / 100;
     if (!(amount > 0)) return toast('Enter an amount', 'err');
     if (amount > free + 0.005 && !confirm('That is more than the ' + money(free) + ' left in ' + mLabel(mk) + '. Carry anyway?')) return;
@@ -1465,32 +1605,17 @@ function openCarry(mk) {
       { id: stem + 'o', ts: ts, date: monthEnd(mk), type: COUT, cat: 'Carry', amount: amount, note: 'Carried to ' + mLabel(nmk), purpose: '', to: '' },
       { id: stem + 'i', ts: ts + 1, date: nmk + '-01', type: CIN, cat: 'Carry', amount: amount, note: 'Carried from ' + mLabel(mk), purpose: '', to: '' },
     ];
-    $('caSave').disabled = true;
-    let queued = !navigator.onLine;
-    const done = [];
-    try {
-      for (const t of rows) {
-        if (!queued) { try { await callT(20000, 'addTransaction', t); } catch (e) { if (!isNetErr(e)) throw e; queued = true; } }
-        if (queued) qSet(qGet().concat([t]));
-        addLocal(t, queued); if (!queued) done.push(t.id);
-      }
-      toast(queued ? 'Saved offline · syncs when you are back online' : '✓ ' + money(amount) + ' carried to ' + mLabel(nmk), queued ? 'off' : '');
-      bg.remove(); rerender();
-    } catch (e) {
-      // never leave half a pair: undo the row that was already saved
-      if (done.length) { try { await call('deleteTransaction', done[0]); } catch (x) {} S.all = S.all.filter(a => done.indexOf(a.id) < 0); saveCache(); }
-      toast(String(e), 'err'); $('caSave').disabled = false;
-    }
+    rows.forEach(t => commit('addTransaction', t));
+    toast('✓ ' + money(amount) + ' carried to ' + mLabel(nmk));
+    bg.remove(); rerender();
   };
 }
-async function undoCarry(tx) {
-  const other = tx.id.slice(0, -1) + (tx.type === COUT ? 'i' : 'o');
+function undoCarry(tx) {
   if (!confirm('Undo this carry (' + money(tx.amount) + ')? Both months go back to how they were.')) return;
-  try {
-    await call('deleteTransaction', tx.id);                  // the server removes both rows of the pair
-    S.all = S.all.filter(a => a.id !== tx.id && a.id !== other); saveCache();
-    toast('Carry undone'); rerender();
-  } catch (e) { toast(isNetErr(e) ? 'Needs an internet connection' : String(e), 'err'); }
+  const other = carryPartner(tx);
+  if (qGet().some(o => o.err && o.fn === 'addTransaction' && (o.args[0].id === tx.id || o.args[0].id === other))) commit('deleteTransaction', other);
+  commit('deleteTransaction', tx.id);                      // the server removes both rows of the pair
+  toast('Carry undone'); rerender();
 }
 function openLeftover(mk) {
   const free = sums(monthTx(mk)).free, date = monthEnd(mk);
@@ -1518,19 +1643,14 @@ function openLeftover(mk) {
   bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
   document.body.appendChild(bg);
   $('loCancel').onclick = () => bg.remove();
-  $('loSave').onclick = async () => {
+  $('loSave').onclick = () => {
     const amount = Math.round(parseMoney($('loAmt').value) * 100) / 100;
     if (!(amount > 0)) return toast('Enter an amount', 'err');
     if (amount > free + 0.005 && !confirm('That is more than the ' + money(free) + ' left in ' + mLabel(mk) + '. Save anyway?')) return;
     const t = { id: genId(), ts: Date.now(), date: date, type: SAV, cat: place, amount: amount, note: leftoverNote(mk), purpose: pur, to: '' };
-    $('loSave').disabled = true;
-    let queued = !navigator.onLine;
-    try {
-      if (!queued) { try { await callT(20000, 'addTransaction', t); } catch (e) { if (!isNetErr(e)) throw e; queued = true; } }
-      if (queued) { qSet(qGet().concat([t])); toast('Saved offline · syncs when you are back online', 'off'); }
-      else toast('✓ ' + mLabel(mk) + ' leftover saved · ' + money(amount));
-      addLocal(t, queued); bg.remove(); rerender();
-    } catch (e) { toast(String(e), 'err'); $('loSave').disabled = false; }
+    commit('addTransaction', t);
+    toast('✓ ' + mLabel(mk) + ' leftover saved · ' + money(amount));
+    bg.remove(); rerender();
   };
 }
 $('reportBody').addEventListener('click', e => {
@@ -1561,7 +1681,7 @@ function catUsage(type, name) {
     : isSav(t.type) && (t.purpose === name || (t.type === MOVP && (t.cat === name || t.to === name)))).length;
 }
 // Local mirror of server saveCategoryList renames
-function applyCatRenames(type, ren) {
+function applyCatRenames(type, ren, live) {
   const r = v => ren[v] !== undefined ? ren[v] : v;
   (S.all || []).forEach(t => {
     if ((type === EXP || type === INC) && t.type === type) t.cat = r(t.cat);
@@ -1574,39 +1694,45 @@ function applyCatRenames(type, ren) {
     if (pre && k.indexOf(pre) === 0) b[1] = pre + r(k.slice(pre.length));
     else if (!pre && !isSaveKey(k) && k !== TOTAL_KEY) b[1] = r(k);
   });
+  if (!live) return;                                       // the form's selection is only renamed once, when you save
   const sk = type === PUR ? PUR : type;
   if (S.selected[sk] !== undefined && S.selected[sk] !== null) S.selected[sk] = r(S.selected[sk]);
   if (type === PUR) S.purpose = r(S.purpose);
   if (S.moveTo) S.moveTo = r(S.moveTo);
 }
+// Local mirror of server saveCategoryList (keeps the purposes' goal / date like the server does)
+function applyCatList(type, list, ren, live) {
+  const old = {}, inv = {};
+  (S.cats[type] || []).forEach(c => old[c.name] = c);
+  Object.keys(ren).forEach(o => inv[ren[o]] = o);
+  const cats = Object.assign({}, S.cats);
+  cats[type] = list.map(c => {
+    const g = old[c.name] || old[inv[c.name]] || {}, n = { name: c.name, icon: c.icon, color: c.color, hidden: !!c.hidden };
+    if (g.goal) n.goal = g.goal;
+    if (g.by) n.by = g.by;
+    return n;
+  });
+  setCats(cats);
+  if (Object.keys(ren).length) applyCatRenames(type, ren, live);
+}
 function openCatEditor(type) {
   if (!S.all) return;
   const accent = type === EXP ? 'var(--exp)' : type === INC ? 'var(--inc)' : 'var(--sav)';
   const items = (S.cats[type] || []).map(c => ({ orig: c.name, name: c.name, icon: c.icon, color: c.color, hidden: !!c.hidden, n: catUsage(type, c.name) }));
-  let dirty = false, busy = false;
+  let dirty = false;
   const bg = document.createElement('div');
   bg.className = 'sheet-bg';
   bg.innerHTML = '<div class="sheet"></div>';
   const sh = bg.querySelector('.sheet');
   document.body.appendChild(bg);
   const title = { Expense: 'Expense categories', Income: 'Income categories', Saving: 'Places (kept in)', Purpose: 'Saving purposes' }[type];
-  async function finish() {
-    if (busy) return;
+  function finish() {
     if (!dirty) return bg.remove();
     const ren = {};
     items.forEach(it => { if (it.orig && it.orig !== it.name) ren[it.orig] = it.name; });
     const list = items.map(it => ({ name: it.name, icon: it.icon, color: it.color, hidden: it.hidden }));
-    busy = true; sh.style.opacity = .6;
-    try {
-      const r = await callT(30000, 'saveCategoryList', type, list, ren);
-      setCats(r.categories);
-      if (Object.keys(ren).length) applyCatRenames(type, ren);
-      saveCache(); bg.remove(); rerender();
-      toast('✓ Saved · Sheet “Categories” updated');
-    } catch (e) {
-      busy = false; sh.style.opacity = 1;
-      toast(isNetErr(e) ? 'Editing categories needs an internet connection' : String(e), 'err');
-    }
+    commitCats(type, list, ren);
+    bg.remove(); rerender(); toast('✓ Saved');
   }
   function list() {
     const row = (it, i, arr) => {
@@ -1826,11 +1952,7 @@ function renderTargetEditor() {
   check(); $('savingBody').oninput = check;
   document.querySelectorAll('#tScope button').forEach(b => b.onclick = () => { S.sv.scope = b.dataset.s; renderTargetEditor(); });
   $('tCancel').onclick = () => { S.tEdit = false; loadSaving(); };
-  const save = async (targets, msg) => {
-    $('tSave').disabled = true;
-    try { await call('saveSavingTargets', scope, targets); applySavTargets(scope, targets); toast(msg); S.tEdit = false; loadSaving(); }
-    catch (e) { toast(isNetErr(e) ? 'Saving targets needs an internet connection' : String(e), 'err'); $('tSave').disabled = false; }
-  };
+  const save = (targets, msg) => { commit('saveSavingTargets', scope, targets); toast(msg); S.tEdit = false; loadSaving(); };
   $('tSave').onclick = () => save(read(), '✓ Targets saved' + (scope === '' ? ' for every month' : scope === mk ? ' for ' + lbl : scope === ALL_KEY ? ' for all time' : ' for ' + y));
   if ($('tReset')) $('tReset').onclick = () => { if (confirm('Remove the targets of ' + lbl + ' and use the every-month targets?')) save({}, '✓ Using every-month targets'); };
 }
@@ -1900,10 +2022,9 @@ function renderBudget() {
   h += '<div class="btn-row"><button class="btn primary" id="bEditBtn">Edit budgets</button></div>';
   $('budgetBody').innerHTML = h;
   $('bEditBtn').onclick = () => { S.b.edit = true; S.b.scope = b.monthOverride ? 'month' : 'all'; renderBudget(); };
-  if ($('bReset')) $('bReset').onclick = async () => {
+  if ($('bReset')) $('bReset').onclick = () => {
     if (!confirm('Remove the custom budget for this month and use the default?')) return;
-    try { await call('saveBudgets', S.b.mk, null, {}); applyBudgetSave(S.b.mk, null, {}); toast('✓ Using default budget'); loadBudget(); }
-    catch (e) { toast(isNetErr(e) ? 'Needs an internet connection' : String(e), 'err'); }
+    commit('saveBudgets', S.b.mk, null, {}); toast('✓ Using default budget'); loadBudget();
   };
 }
 function renderBudgetEditor() {
@@ -1929,7 +2050,7 @@ function renderBudgetEditor() {
     document.querySelectorAll('#bScope button').forEach(x => x.classList.toggle('on', x === btn));
   });
   $('bCancel').onclick = () => { S.b.edit = false; renderBudget(); };
-  $('bSave').onclick = async () => {
+  $('bSave').onclick = () => {
     const month = S.b.scope === 'month';
     const tv = parseMoney($('bTotal').value);
     const total = tv > 0 ? tv : (month ? 0 : null);           // 0 = "auto" for a month-only budget
@@ -1938,13 +2059,9 @@ function renderBudgetEditor() {
       const v = parseMoney(i.value);
       if (v > 0) cats[i.dataset.cat] = Math.round(v * 100) / 100; else if (month) cats[i.dataset.cat] = 0;
     });
-    $('bSave').disabled = true;
-    try {
-      await call('saveBudgets', month ? S.b.mk : null, total, cats);
-      applyBudgetSave(month ? S.b.mk : null, total, cats);
-      toast('✓ Budget saved' + (month ? ' for ' + lbl : ' for every month'));
-      S.b.edit = false; loadBudget();
-    } catch (e) { toast(isNetErr(e) ? 'Saving budgets needs an internet connection' : String(e), 'err'); $('bSave').disabled = false; }
+    commit('saveBudgets', month ? S.b.mk : null, total, cats);
+    toast('✓ Budget saved' + (month ? ' for ' + lbl : ' for every month'));
+    S.b.edit = false; loadBudget();
   };
 }
 
