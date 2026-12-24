@@ -32,6 +32,33 @@
   button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
   input { font: inherit; color: var(--text); }
   .hidden { display: none !important; }
+  /* Light motion. play() adds an a-… class for a moment, so background refreshes never animate */
+  button { transition: transform .12s ease-out, background-color .18s, color .18s, box-shadow .18s; }
+  button:active:not(:disabled) { transform: scale(.96); }
+  @keyframes a-up { from { opacity: 0; transform: translateY(8px); } }
+  @keyframes a-next { from { opacity: 0; transform: translateX(14px); } }
+  @keyframes a-prev { from { opacity: 0; transform: translateX(-14px); } }
+  @keyframes a-fade { from { opacity: 0; } }
+  @keyframes a-on { from { background: transparent; color: var(--plum); box-shadow: none; } }
+  @keyframes a-pop { from { transform: scale(.93); } }
+  @keyframes a-grow { from { transform: scaleX(0); } }
+  @keyframes a-sheet { from { transform: translateY(100%); } }
+  @keyframes a-sheet-out { to { transform: translateY(100%); } }
+  @keyframes a-dim { from { background-color: rgba(47,39,51,0); } }
+  @keyframes a-dim-out { to { background-color: rgba(47,39,51,0); } }
+  .a-up { animation: a-up .24s ease-out; }
+  .a-next { animation: a-next .24s ease-out; }
+  .a-prev { animation: a-prev .24s ease-out; }
+  .a-fade { animation: a-fade .22s ease-out; }
+  .a-up .bar i, .a-next .bar i, .a-prev .bar i, .a-up .progress i, .a-next .progress i, .a-prev .progress i { transform-origin: left; animation: a-grow .45s ease-out; }
+  .a-seg .seg button.on { animation: a-on .2s ease-out; }
+  .a-seg .list-item, .a-seg .donut-wrap { animation: a-fade .25s ease-out; }
+  .a-seg .cal-cell.sel, .a-seg .tile.on, .a-seg .chip.son { animation: a-pop .2s ease-out; }
+  .sheet-bg.in { animation: a-dim .25s ease-out; }
+  .sheet-bg.in > .sheet { animation: a-sheet .28s cubic-bezier(.2,.8,.2,1); }
+  .sheet-bg.out { pointer-events: none; animation: a-dim-out .18s ease-in forwards; }
+  .sheet-bg.out > .sheet { animation: a-sheet-out .18s ease-in forwards; }
+  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
   .num { font-variant-numeric: tabular-nums; }
   .eyebrow { font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
   .between { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
@@ -90,6 +117,7 @@
   .b-input.month { width: 130px; text-align: center; }
   .seg.small { max-width: 260px; margin: 18px auto 6px; }
   .seg.small button { padding: 7px 0; font-size: 13px; }
+  #grpSeg { margin: 4px auto 0; }
 
   .card { background: var(--surface); border-radius: var(--r); box-shadow: var(--shadow); padding: 4px 16px; }
   .row { display: flex; align-items: center; gap: 10px; padding: 13px 0; border-bottom: 1px solid var(--line); }
@@ -170,6 +198,7 @@
   .cal-cell .dn { font-size: 12px; font-weight: 700; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 999px; }
   .cal-cell.today .dn { background: var(--plum); color: #fff !important; }
   .cal-cell.sel { box-shadow: inset 0 0 0 2px var(--plum); }
+  .cal-cell.wk { box-shadow: inset 0 0 0 1.5px rgba(95,75,107,.4); }
   .cal-cell .ci, .cal-cell .ce { font-size: 9.5px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; }
   .cal-cell .ci { color: var(--inc); } .cal-cell .ce { color: var(--exp); }
   .cal-cell .cs { font-size: 9.5px; font-weight: 700; line-height: 1.25; letter-spacing: -.01em; color: var(--sav); }
@@ -194,6 +223,12 @@
   .list-item { display: flex; align-items: center; gap: 12px; padding: 11px 0; border-bottom: 1px solid var(--line); }
   .list-item:last-child { border-bottom: 0; }
   .list-item.sel { background: var(--plum-soft); margin: 0 -14px; padding: 11px 14px; }
+  .list-item[data-id], .list-item.cat-row, .list-item.grp { cursor: pointer; transition: opacity .15s; }
+  .list-item[data-id]:active, .list-item.cat-row:active, .list-item.grp:active { opacity: .55; }
+  .list-item.grp .between { flex-wrap: wrap; gap: 0 8px; }           /* long amounts (VND) go to a second line, the dates stay readable */
+  .list-item.grp .amt { margin-left: auto; }
+  .list-item.grp .net { color: var(--plum); font-size: 12px; margin-right: 8px; }
+  .list-item.grp .go { color: var(--muted); font-size: 20px; font-weight: 600; line-height: 1; }
   .list-item .ic { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; font-size: 19px; flex-shrink: 0; }
   .list-item .mid { flex: 1; min-width: 0; }
   .list-item .t { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -353,6 +388,7 @@
   <!-- ================= CALENDAR / HISTORY ================= -->
   <section id="tab-history" class="hidden">
     <div id="calBox"></div>
+    <div class="seg small hidden" id="grpSeg"><button></button><button></button></div>
     <input class="search" id="search" placeholder="Search notes or categories">
     <div id="filters"></div>
     <div id="historyBody"></div>
@@ -451,13 +487,40 @@ const S = {
   cats: { Expense: [], Income: [], Saving: [], Purpose: [] }, catMap: {}, currency: '$', curCode: 'AUD',
   all: null, budRows: [], lastSync: 0, refreshing: false,   // all = every transaction, newest first
   type: EXP, selected: { Expense: null, Income: null, Saving: null, Purpose: null }, editing: null, moveBy: 'place',
-  kind: SAV, purpose: 'General', moveTo: null, savBy: 'method', tEdit: false, sv: { anchor: null, scope: '', yBy: 'purpose', aBy: 'purpose' },
+  kind: SAV, purpose: 'General', moveTo: null, savBy: 'method', tEdit: false, sv: { anchor: null, was: false, scope: '', yBy: 'purpose', aBy: 'purpose' },
   tab: 'input', period: { mode: 'month', anchor: null, from: null, to: null },
-  data: null, reportType: EXP, catFilter: null, day: null,
+  data: null, reportType: EXP, catFilter: null, day: null, week: null,   // week = { from, to } opened in the Calendar
+  grp: { month: 'day', year: 'month', all: 'month' },                    // Calendar list: how each period is grouped
   donut: { items: [], total: 0, sel: null },
-  b: { anchor: null, budget: null, data: null, mk: null, edit: false, scope: 'all' },
+  b: { anchor: null, budget: null, data: null, mk: null, edit: false, was: false, scope: 'all' },
 };
 const $ = id => document.getElementById(id);
+
+// ---------- motion ----------
+const calm = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+// Play a short CSS animation (a-up, a-next, a-prev, a-fade, a-seg) on elements or ids. Only call it for something the user did.
+function play(cls, ...els) {
+  els.forEach(x => {
+    const el = typeof x === 'string' ? $(x) : x; if (!el) return;
+    el.classList.remove('a-up', 'a-next', 'a-prev', 'a-fade', 'a-seg');
+    void el.offsetWidth;                                   // restart when tapped again quickly
+    el.classList.add(cls);
+    clearTimeout(el._play); el._play = setTimeout(() => el.classList.remove(cls), 500);
+  });
+}
+function openSheet(bg) {
+  document.body.appendChild(bg);
+  bg.classList.add('in'); setTimeout(() => bg.classList.remove('in'), 320);   // later redraws of the sheet do not slide again
+}
+function closeSheet(bg) {
+  if (!bg.isConnected || bg.classList.contains('out')) return;
+  if (calm()) return bg.remove();
+  bg.querySelectorAll('[id]').forEach(x => x.removeAttribute('id'));          // a sheet opened right after may use the same ids
+  if (bg.contains(document.activeElement)) document.activeElement.blur();
+  bg.inert = true; bg.classList.remove('in'); bg.classList.add('out');
+  setTimeout(() => bg.remove(), 180);
+}
+document.addEventListener('touchstart', () => {}, { passive: true });         // iOS Safari shows :active only when a touch listener exists
 
 // ---------- helpers ----------
 const pad = n => ('0' + n).slice(-2);
@@ -641,15 +704,15 @@ function openCurrency() {
         (k === pick ? '<b style="color:var(--plum)">✓</b>' : '') + '</button>').join('') +
       '<div class="btn-row"><button class="btn" id="cuCancel">Cancel</button><button class="btn primary" id="cuSave"' + (pick === S.curCode ? ' disabled' : '') + '>Save</button></div></div>';
     bg.querySelectorAll('[data-k]').forEach(b => b.onclick = () => { pick = b.dataset.k; draw(); });
-    bg.querySelector('#cuCancel').onclick = () => bg.remove();
+    bg.querySelector('#cuCancel').onclick = () => closeSheet(bg);
     bg.querySelector('#cuSave').onclick = () => {
       commit('setCurrency', pick);
-      renderAcct(); rerender(); bg.remove(); toast('✓ Currency: ' + pick);
+      renderAcct(); rerender(); closeSheet(bg); toast('✓ Currency: ' + pick);
     };
   };
   draw();
-  bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
-  document.body.appendChild(bg);
+  bg.addEventListener('click', e => { if (e.target === bg) closeSheet(bg); });
+  openSheet(bg);
 }
 function saveCache() {
   try {
@@ -889,7 +952,7 @@ function openPending() {
   bg.className = 'sheet-bg';
   const draw = () => {
     const q = qGet();
-    if (!q.length) return bg.remove();
+    if (!q.length) return closeSheet(bg);
     bg.innerHTML = '<div class="sheet"><div class="grab"></div><h3 style="color:var(--plum)">Not in your Sheet yet</h3>' +
       '<div class="hint" style="margin-bottom:8px">Saved on this phone. Sent automatically while the app is open and online.' +
       (navigator.onLine ? '' : ' <b>You are offline now.</b>') + '</div>' +
@@ -898,7 +961,7 @@ function openPending() {
         (o.err ? '<button class="link" data-retry="' + o.oid + '">Retry</button><button class="link exp" data-drop="' + o.oid + '">Discard</button>' : '') + '</div>'; }).join('') +
       (q.length > 50 ? '<div class="hint">…and ' + (q.length - 50) + ' more</div>' : '') +
       '<div class="btn-row"><button class="btn" id="pqClose">Close</button><button class="btn primary" id="pqSync">Sync now</button></div></div>';
-    bg.querySelector('#pqClose').onclick = () => bg.remove();
+    bg.querySelector('#pqClose').onclick = () => closeSheet(bg);
     bg.querySelector('#pqSync').onclick = async e => {
       if (!navigator.onLine) return toast('Still offline — will sync automatically', 'off');
       e.target.disabled = true; e.target.textContent = 'Syncing…';
@@ -918,8 +981,8 @@ function openPending() {
     });
   };
   draw();
-  bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
-  document.body.appendChild(bg);
+  bg.addEventListener('click', e => { if (e.target === bg) closeSheet(bg); });
+  openSheet(bg);
 }
 
 // ---------- CONNECT SCREEN ----------
@@ -1043,7 +1106,7 @@ function setKind(k) {
   $('purBox').classList.toggle('hidden', k === MOV || k === VAL);
   renderGrid();
 }
-document.querySelectorAll('#kinds .kind').forEach(b => b.onclick = () => setKind(b.dataset.k));
+document.querySelectorAll('#kinds .kind').forEach(b => b.onclick = () => { setKind(b.dataset.k); play('a-fade', 'kindHelp', 'grid', 'purBox', 'toBox'); });
 document.querySelectorAll('#moveBy button').forEach(b => b.onclick = () => { if (S.moveBy !== b.dataset.m) { S.moveBy = b.dataset.m; S.moveTo = null; } setKind(MOV); });
 // Which tiles the grid shows: purposes when moving between purposes, else the type's categories / places
 const gType = () => S.type === SAV && S.kind === MOV && S.moveBy === 'purpose' ? PUR : S.type;
@@ -1061,8 +1124,8 @@ function renderChips() {
   if (S.moveTo === S.selected[tt]) S.moveTo = null;
   $('toChips').innerHTML = pick(tt, S.moveTo, S.selected[tt]);
 }
-$('purChips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; S.purpose = b.dataset.name; renderChips(); updateHint(); });
-$('toChips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; S.moveTo = b.dataset.name; renderChips(); updateHint(); });
+$('purChips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; S.purpose = b.dataset.name; renderChips(); updateHint(); play('a-seg', 'purChips'); });
+$('toChips').addEventListener('click', e => { const b = e.target.closest('.chip'); if (!b) return; S.moveTo = b.dataset.name; renderChips(); updateHint(); play('a-seg', 'toChips'); });
 function renderGrid() {
   if (!S.all) { $('grid').innerHTML = '<div class="loading">Loading…</div>'; return; }
   const gt = gType();
@@ -1121,9 +1184,9 @@ function updateHint() {
 }
 $('grid').addEventListener('click', e => {
   const b = e.target.closest('.tile'); if (!b) return;
-  S.selected[gType()] = b.dataset.name; renderGrid();
+  S.selected[gType()] = b.dataset.name; renderGrid(); play('a-seg', 'grid');
 });
-document.querySelectorAll('#typeSeg button').forEach(b => b.onclick = () => setType(b.dataset.type));
+document.querySelectorAll('#typeSeg button').forEach(b => b.onclick = () => { if (S.type === b.dataset.type) return; setType(b.dataset.type); play('a-fade', 'grid', 'savKinds', 'purBox', 'toBox'); });
 function shiftDate(n) { const d = parse($('date').value || key(new Date())); d.setDate(d.getDate() + n); $('date').value = key(d); updateWeekday(); updateHint(); }
 function updateWeekday() { const v = $('date').value; $('wd').textContent = v ? WD[parse(v).getDay()] : ''; }
 $('dPrev').onclick = () => shiftDate(-1);
@@ -1200,6 +1263,7 @@ $('delBtn').onclick = () => {
 
 // ---------- TABS ----------
 function setTab(t) {
+  const was = S.tab, per = x => x === 'history' || x === 'report';
   S.tab = t;
   document.querySelectorAll('#nav button[data-tab]').forEach(b => b.classList.toggle('on', b.dataset.tab === t));
   ['input', 'history', 'report', 'saving', 'budget'].forEach(x => $('tab-' + x).classList.toggle('hidden', x !== t));
@@ -1209,6 +1273,11 @@ function setTab(t) {
   if (t === 'history' || t === 'report') { renderPeriod(); loadData(); }
   if (t === 'budget') { S.b.edit = false; loadBudget(); }
   if (t === 'saving') { S.tEdit = false; loadSaving(); }
+  if (t !== was) {
+    play('a-up', 'tab-' + t);
+    if (per(t) && !per(was)) play('a-up', 'periodSec');
+    if (t === 'input') play('a-fade', 'inputActions');
+  }
 }
 document.querySelectorAll('#nav button[data-tab]').forEach(b => b.onclick = () => setTab(b.dataset.tab));
 
@@ -1233,7 +1302,10 @@ function renderPeriod() {
   else label = (p.from && p.to) ? dmy(p.from) + ' – ' + dmy(p.to) : 'Pick a date range';
   $('pLabel').textContent = label;
 }
-function periodChanged() { S.day = null; S.donut.sel = null; renderPeriod(); loadData(); }
+function periodChanged(anim, week) {
+  S.day = null; S.week = week || null; S.donut.sel = null; renderPeriod(); loadData();
+  play(anim || 'a-fade', 'pLabel', 'calBox', 'historyBody', 'reportBody');
+}
 document.querySelectorAll('#chips .chip').forEach(c => c.onclick = () => {
   const p = S.period; p.mode = c.dataset.mode;
   if (p.mode === 'custom') {
@@ -1245,7 +1317,7 @@ document.querySelectorAll('#chips .chip').forEach(c => c.onclick = () => {
 function shiftPeriod(n) {
   const a = S.period.anchor;
   S.period.anchor = S.period.mode === 'month' ? new Date(a.getFullYear(), a.getMonth() + n, 1) : new Date(a.getFullYear() + n, 0, 1);
-  periodChanged();
+  periodChanged(n > 0 ? 'a-next' : 'a-prev');
 }
 $('pPrev').onclick = () => shiftPeriod(-1);
 $('pNext').onclick = () => shiftPeriod(1);
@@ -1290,7 +1362,7 @@ function renderCalendar() {
   for (let d = 1; d <= dim; d++) {
     const k = y + '-' + pad(m + 1) + '-' + pad(d), v = by[d], wd = (first + d - 1) % 7;
     const heat = v && v.e ? 'background:' + tint('#9b5568', .05 + .17 * v.e / maxE) : '';
-    h += '<button class="cal-cell' + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : '') + (k === today ? ' today' : '') + (k === S.day ? ' sel' : '') +
+    h += '<button class="cal-cell' + (wd === 0 ? ' sun' : wd === 6 ? ' sat' : '') + (k === today ? ' today' : '') + (k === S.day ? ' sel' : S.week && k >= S.week.from && k <= S.week.to ? ' wk' : '') +
       '" data-k="' + k + '" style="' + heat + '"><span class="dn">' + d + '</span>' +
       (v && v.i ? '<span class="ci num">' + short(v.i) + '</span>' : '') + (v && v.e ? '<span class="ce num">' + short(v.e) + '</span>' : '') +
       (v && v.s ? '<span class="cs num">' + (v.s > 0 ? '→' : '←') + short(Math.abs(v.s)) + '</span>' : '') + '</button>';
@@ -1301,24 +1373,90 @@ function renderCalendar() {
 }
 $('calBox').addEventListener('click', e => {
   const c = e.target.closest('.cal-cell'); if (!c) return;
-  S.day = S.day === c.dataset.k ? null : c.dataset.k;
-  renderHistory();
+  S.day = S.day === c.dataset.k ? null : c.dataset.k; S.week = null;
+  renderHistory(); play('a-seg', 'calBox'); play('a-fade', 'filters', 'historyBody');
 });
+
+// ---------- CALENDAR GROUPS ----------
+// Month: by day (entries) or by week. Year: by week / month. All time: by month / year. A row opens the period it stands for.
+const GROUPS = { month: ['day', 'week'], year: ['week', 'month'], all: ['month', 'year'] };
+try { const g = JSON.parse(localStorage.getItem('mybudget.fast.grp') || '{}'); Object.keys(GROUPS).forEach(m => { if (GROUPS[m].indexOf(g[m]) >= 0) S.grp[m] = g[m]; }); } catch (e) {}
+// Sunday – Saturday like the rows of the calendar, cut at the edges of the selected period so the weeks add up to its total
+function weekOf(k, min, max) {
+  const d = parse(k), at = n => key(new Date(d.getFullYear(), d.getMonth(), d.getDate() - d.getDay() + n));
+  const from = at(0), to = at(6);
+  return { from: min && from < min ? min : from, to: max && to > max ? max : to };
+}
+function weekLabel(w) {
+  const a = parse(w.from), b = parse(w.to), end = b.getDate() + ' ' + MONTHS[b.getMonth()];
+  return w.from === w.to ? end : a.getDate() + (a.getMonth() === b.getMonth() ? '' : ' ' + MONTHS[a.getMonth()]) + ' – ' + end;
+}
+function renderGrpSeg() {
+  const opts = GROUPS[S.period.mode];
+  $('grpSeg').classList.toggle('hidden', !opts);
+  if (opts) $('grpSeg').querySelectorAll('button').forEach((b, i) => {
+    b.dataset.g = opts[i]; b.textContent = 'By ' + opts[i]; b.classList.toggle('on', S.grp[S.period.mode] === opts[i]);
+  });
+}
+$('grpSeg').addEventListener('click', e => {
+  const b = e.target.closest('[data-g]'); if (!b) return;
+  S.grp[S.period.mode] = b.dataset.g; S.day = S.week = null;
+  try { localStorage.setItem('mybudget.fast.grp', JSON.stringify(S.grp)); } catch (e) {}
+  renderHistory(); play('a-fade', 'historyBody');
+});
+function groupsHtml(list, grp) {                           // list is newest first, so the groups are too
+  const [min, max] = periodRange(), groups = new Map();
+  list.forEach(t => {
+    const w = grp === 'week' ? weekOf(t.date, min, max) : null, k = w ? w.from : t.date.slice(0, grp === 'month' ? 7 : 4);
+    if (!groups.has(k)) groups.set(k, { k: k, w: w, items: [] });
+    groups.get(k).items.push(t);
+  });
+  const rows = [...groups.values()].map(g => Object.assign(g, { r: sums(g.items) }));
+  const top = Math.max(1, ...rows.map(g => g.r.e));
+  return '<div class="day-card" style="margin-top:12px">' + rows.map(g => {
+    const r = g.r, n = g.items.length, b = r.i - r.e;
+    // Net balance = income − expense, as in Reports. Left out for one category, where it would mean nothing
+    const net = S.catFilter || !(r.i || r.e) ? '' : '<span class="net">Net ' + (b > 0 ? '+' : '') + money(b) + '</span>';
+    const more = [r.i ? '<span class="inc">+' + money(r.i) + '</span>' : '', r.sav ? '<span class="sav">' + (r.sav > 0 ? '→' : '←') + money(Math.abs(r.sav)) + '</span>' : ''].filter(Boolean).join(' · ');
+    return '<div class="list-item grp" role="button" data-g="' + grp + '" data-k="' + g.k + '"' + (g.w ? ' data-to="' + g.w.to + '"' : '') + '><div class="mid">' +
+      '<div class="between"><span class="t">' + (g.w ? weekLabel(g.w) : grp === 'month' ? mLabel(g.k) : g.k) + '</span><span class="amt num">' + net + '<span class="exp">' + (r.e ? '−' + money(r.e) : '') + '</span></span></div>' +
+      (r.e ? '<div class="bar"><i style="width:' + (r.e / top * 100).toFixed(1) + '%;background:var(--exp)"></i></div>' : '') +
+      '<div class="between s num"><span>' + n + (n === 1 ? ' entry' : ' entries') + '</span><span>' + more + '</span></div></div><span class="go">›</span></div>';
+  }).join('') + '</div>';
+}
+function openGroup(d) {
+  const p = S.period;
+  if (d.g === 'week') {
+    const w = { from: d.k, to: d.to };
+    if (p.mode === 'month') {                              // already in this month: show the week's entries below the calendar
+      S.week = w; S.day = null; renderHistory(); play('a-seg', 'calBox'); play('a-next', 'filters', 'historyBody');
+      return window.scrollTo(0, Math.min(window.scrollY, $('grpSeg').offsetTop - 12));
+    }
+    const a = parse(w.from), mid = new Date(a.getFullYear(), a.getMonth(), a.getDate() + Math.floor((parse(w.to) - a) / 864e5 / 2 + .5));
+    p.mode = 'month'; p.anchor = new Date(mid.getFullYear(), mid.getMonth(), 1);   // a week over two months opens the one with most of its days
+    periodChanged('a-next', w);
+  } else {
+    p.mode = d.g; p.anchor = parse(d.g === 'month' ? d.k + '-01' : d.k + '-01-01');
+    periodChanged('a-next');
+  }
+  window.scrollTo(0, 0);
+}
 
 // ---------- HISTORY LIST ----------
 $('search').oninput = () => renderHistory(true);
 function renderHistory(fromSearch) {
   if (!S.data) return;
-  if (!fromSearch) renderCalendar();
+  if (!fromSearch) { renderCalendar(); renderGrpSeg(); }
   const q = $('search').value.trim().toLowerCase();
   const f = S.catFilter;
   let tags = '';
   if (S.day) tags += '<span class="filter-tag">📅 ' + nice(S.day) + ' <button data-clear="day" aria-label="Clear day">✕</button></span>';
+  if (S.week) tags += '<span class="filter-tag">🗓️ Week ' + weekLabel(S.week) + ' <button data-clear="week" aria-label="Clear week">✕</button></span>';
   if (f) tags += '<span class="filter-tag">' + esc(catInfo(f.type, f.cat).icon + ' ' + f.cat) + ' <button data-clear="cat" aria-label="Clear category">✕</button></span>';
   $('filters').innerHTML = tags;
   const match = t => !f || (f.type === PUR ? isSav(t.type) && (t.purpose === f.cat || (t.type === MOVP && t.to === f.cat))
     : f.type === SAV ? isSav(t.type) && t.type !== MOVP && (t.cat === f.cat || t.to === f.cat) : t.type === f.type && t.cat === f.cat);
-  const list = S.data.tx.filter(t => match(t) && (!S.day || t.date === S.day) &&
+  const list = (S.week ? txBetween(S.week.from, S.week.to) : S.data.tx).filter(t => match(t) && (!S.day || t.date === S.day) &&
     (!q || (t.note + ' ' + t.cat + ' ' + (t.purpose || '') + ' ' + (t.to || '') + (isSav(t.type) ? ' saving ' + t.type : '')).toLowerCase().indexOf(q) >= 0));
   if (!list.length) { $('historyBody').innerHTML = '<div class="empty">No transactions</div>'; return; }
   let nE = 0, nI = 0, nS = 0;
@@ -1329,6 +1467,9 @@ function renderHistory(fromSearch) {
     '</div><div class="v inc num">' + money(r.i) + '</div></div>' +
     (nS ? '<div class="kpi full between"><div class="eyebrow">Saving (net) · ' + nS + '</div><div class="v sav num" style="font-size:17px;margin:0">' +
       (r.sav < 0 ? '−' : '') + money(Math.abs(r.sav)) + '</div></div>' : '') + '</div>';
+  // Weeks / months / years as totals; entries only by day, in an opened day or week, or while searching
+  const grp = S.grp[S.period.mode] || 'day';
+  if (grp !== 'day' && !S.day && !S.week && !q) { $('historyBody').innerHTML = html + groupsHtml(list, grp); return; }
   const LIMIT = 400;
   const days = [];
   list.slice(0, LIMIT).forEach(t => { const last = days[days.length - 1]; if (last && last.date === t.date) last.items.push(t); else days.push({ date: t.date, items: [t] }); });
@@ -1359,12 +1500,14 @@ function renderHistory(fromSearch) {
 }
 $('filters').addEventListener('click', e => {
   const b = e.target.closest('[data-clear]'); if (!b) return;
-  if (b.dataset.clear === 'day') S.day = null; else S.catFilter = null;
-  renderHistory();
+  const c = b.dataset.clear;
+  if (c === 'day') S.day = null; else if (c === 'week') S.week = null; else S.catFilter = null;
+  renderHistory(); play(c === 'week' ? 'a-prev' : 'a-fade', 'historyBody');
 });
 $('historyBody').addEventListener('click', e => {
   const it = e.target.closest('.list-item'); if (!it) return;
-  const tx = S.data.tx.find(t => t.id === it.dataset.id); if (tx) startEdit(tx);
+  if (it.dataset.g) return openGroup(it.dataset);
+  const tx = S.all.find(t => t.id === it.dataset.id); if (tx) startEdit(tx);
 });
 
 // ---------- REPORTS ----------
@@ -1374,7 +1517,7 @@ function arc(a0, a1) {
   const [x0, y0] = p(a0), [x1, y1] = p(a1);
   return 'M' + x0 + ' ' + y0 + ' A' + DR + ' ' + DR + ' 0 ' + (a1 - a0 > Math.PI ? 1 : 0) + ' 1 ' + x1 + ' ' + y1;
 }
-function drawDonut() {
+function drawDonut(was) {                                  // was = the slice selected before a tap (animates the change)
   const { items, total, sel } = S.donut;
   let segs = '';
   if (!total) segs = '<circle r="' + DR + '" cx="100" cy="100" fill="none" stroke="#efe8ec" stroke-width="' + DSW + '"/>';
@@ -1405,14 +1548,18 @@ function drawDonut() {
   }
   $('donut').innerHTML = '<svg id="donutSvg" width="230" height="230" viewBox="0 0 200 200" style="font-family:inherit">' + segs + center + '</svg>' +
     (items.length ? '<div class="hint">' + (sel ? 'Tap the centre to reset' : 'Tap a slice for details') + '</div>' : '');
+  if (was !== undefined && items.length > 1 && !calm()) document.querySelectorAll('#donutSvg path').forEach((p, i) => {
+    const look = s => ({ strokeWidth: (s === items[i].name ? DSW + 10 : DSW) + 'px', opacity: s && s !== items[i].name ? .28 : 1 });
+    if (p.animate) p.animate([look(was), look(sel)], { duration: 200, easing: 'ease-out' });
+  });
   document.querySelectorAll('.cat-row').forEach(r => r.classList.toggle('sel', r.dataset.cat === sel));
 }
 function donutHit(e) {
-  const svg = $('donutSvg'); if (!svg || !S.donut.total) return;
+  const svg = $('donutSvg'), was = S.donut.sel; if (!svg || !S.donut.total) return;
   const r = svg.getBoundingClientRect();
   const x = (e.clientX - r.left) / r.width * 200 - 100, y = (e.clientY - r.top) / r.height * 200 - 100;
   const dist = Math.sqrt(x * x + y * y);
-  if (dist < DR - DSW / 2 - 2) { S.donut.sel = null; return drawDonut(); }
+  if (dist < DR - DSW / 2 - 2) { S.donut.sel = null; return drawDonut(was); }
   if (dist > DR + DSW / 2 + 12) return;
   const frac = ((Math.atan2(x, -y) + TAU) % TAU) / TAU;
   let acc = 0;
@@ -1420,7 +1567,7 @@ function donutHit(e) {
     acc += it.v / S.donut.total;
     if (frac <= acc + 1e-9) { S.donut.sel = S.donut.sel === it.name ? null : it.name; break; }
   }
-  drawDonut();
+  drawDonut(was);
 }
 function renderReport() {
   if (!S.data) return;
@@ -1496,8 +1643,8 @@ function renderReport() {
   }
   $('reportBody').innerHTML = html;
   drawDonut();
-  document.querySelectorAll('#rSeg button').forEach(b => b.onclick = () => { S.reportType = b.dataset.t; S.donut.sel = null; renderReport(); });
-  if ($('savBy')) $('savBy').onclick = () => { S.savBy = S.savBy === 'method' ? 'purpose' : 'method'; S.donut.sel = null; renderReport(); };
+  document.querySelectorAll('#rSeg button').forEach(b => b.onclick = () => { S.reportType = b.dataset.t; S.donut.sel = null; renderReport(); play('a-seg', 'reportBody'); });
+  if ($('savBy')) $('savBy').onclick = () => { S.savBy = S.savBy === 'method' ? 'purpose' : 'method'; S.donut.sel = null; renderReport(); play('a-seg', 'reportBody'); };
 }
 // Savings for the selected period: balance at the END of the period (entries after it ignored),
 // what changed during the period, by purpose (with goals) and by place (market value as of that date)
@@ -1593,9 +1740,9 @@ function openCarry(mk) {
     '<div class="row"><span>Recorded on</span><b class="carry">' + dmy(nmk + '-01') + '</b></div>' +
     '<div class="row"><span>Note</span><span>Carried from ' + esc(mLabel(mk)) + '</span></div>' +
     '<div class="btn-row"><button class="btn" id="caCancel">Cancel</button><button class="btn primary" id="caSave">Carry</button></div></div>';
-  bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
-  document.body.appendChild(bg);
-  $('caCancel').onclick = () => bg.remove();
+  bg.addEventListener('click', e => { if (e.target === bg) closeSheet(bg); });
+  openSheet(bg);
+  $('caCancel').onclick = () => closeSheet(bg);
   $('caSave').onclick = () => {
     const amount = Math.round(parseMoney($('caAmt').value) * 100) / 100;
     if (!(amount > 0)) return toast('Enter an amount', 'err');
@@ -1607,7 +1754,7 @@ function openCarry(mk) {
     ];
     rows.forEach(t => commit('addTransaction', t));
     toast('✓ ' + money(amount) + ' carried to ' + mLabel(nmk));
-    bg.remove(); rerender();
+    closeSheet(bg); rerender();
   };
 }
 function undoCarry(tx) {
@@ -1640,9 +1787,9 @@ function openLeftover(mk) {
   setChips('#loPur', pv, pur); setChips('#loPlace', mv, place);
   bg.querySelector('#loPur').onclick = e => { const c = e.target.closest('.chip'); if (c) { pur = c.dataset.name; setChips('#loPur', pv, pur); } };
   bg.querySelector('#loPlace').onclick = e => { const c = e.target.closest('.chip'); if (c) { place = c.dataset.name; setChips('#loPlace', mv, place); } };
-  bg.addEventListener('click', e => { if (e.target === bg) bg.remove(); });
-  document.body.appendChild(bg);
-  $('loCancel').onclick = () => bg.remove();
+  bg.addEventListener('click', e => { if (e.target === bg) closeSheet(bg); });
+  openSheet(bg);
+  $('loCancel').onclick = () => closeSheet(bg);
   $('loSave').onclick = () => {
     const amount = Math.round(parseMoney($('loAmt').value) * 100) / 100;
     if (!(amount > 0)) return toast('Enter an amount', 'err');
@@ -1650,14 +1797,14 @@ function openLeftover(mk) {
     const t = { id: genId(), ts: Date.now(), date: date, type: SAV, cat: place, amount: amount, note: leftoverNote(mk), purpose: pur, to: '' };
     commit('addTransaction', t);
     toast('✓ ' + mLabel(mk) + ' leftover saved · ' + money(amount));
-    bg.remove(); rerender();
+    closeSheet(bg); rerender();
   };
 }
 $('reportBody').addEventListener('click', e => {
   if (e.target.closest('#donutSvg')) return donutHit(e);
   const r = e.target.closest('.cat-row'); if (!r) return;
   const ft = r.dataset.ft || (S.reportType === SAV ? (S.savBy === 'method' ? SAV : PUR) : S.reportType);
-  S.catFilter = { type: ft, cat: r.dataset.cat }; $('search').value = '';
+  S.catFilter = { type: ft, cat: r.dataset.cat }; $('search').value = ''; S.day = S.week = null;
   setTab('history');
 });
 
@@ -1724,15 +1871,15 @@ function openCatEditor(type) {
   bg.className = 'sheet-bg';
   bg.innerHTML = '<div class="sheet"></div>';
   const sh = bg.querySelector('.sheet');
-  document.body.appendChild(bg);
+  openSheet(bg);
   const title = { Expense: 'Expense categories', Income: 'Income categories', Saving: 'Places (kept in)', Purpose: 'Saving purposes' }[type];
   function finish() {
-    if (!dirty) return bg.remove();
+    if (!dirty) return closeSheet(bg);
     const ren = {};
     items.forEach(it => { if (it.orig && it.orig !== it.name) ren[it.orig] = it.name; });
     const list = items.map(it => ({ name: it.name, icon: it.icon, color: it.color, hidden: it.hidden }));
     commitCats(type, list, ren);
-    bg.remove(); rerender(); toast('✓ Saved');
+    closeSheet(bg); rerender(); toast('✓ Saved');
   }
   function list() {
     const row = (it, i, arr) => {
@@ -1822,8 +1969,8 @@ function loadBudget() {
   S.b.budget = budgetsFor(mk); S.b.data = { tx: monthTx(mk) }; S.b.mk = mk;
   renderBudget();
 }
-$('bPrev').onclick = () => { const a = S.b.anchor; S.b.anchor = new Date(a.getFullYear(), a.getMonth() - 1, 1); S.b.edit = false; loadBudget(); };
-$('bNext').onclick = () => { const a = S.b.anchor; S.b.anchor = new Date(a.getFullYear(), a.getMonth() + 1, 1); S.b.edit = false; loadBudget(); };
+$('bPrev').onclick = () => { const a = S.b.anchor; S.b.anchor = new Date(a.getFullYear(), a.getMonth() - 1, 1); S.b.edit = false; loadBudget(); play('a-prev', 'bLabel', 'budgetBody'); };
+$('bNext').onclick = () => { const a = S.b.anchor; S.b.anchor = new Date(a.getFullYear(), a.getMonth() + 1, 1); S.b.edit = false; loadBudget(); play('a-next', 'bLabel', 'budgetBody'); };
 
 function budgetTotals() {
   const b = S.b.budget;
@@ -1841,11 +1988,12 @@ function loadSaving() {
   const a = S.sv.anchor;
   $('sLabel').textContent = MONTHS[a.getMonth()] + ' ' + a.getFullYear();
   if (!S.all) { $('savingBody').innerHTML = '<div class="loading">Loading…</div>'; return; }
+  if (S.tEdit !== S.sv.was) { S.sv.was = S.tEdit; play('a-fade', 'savingBody'); }
   if (S.tEdit) return renderTargetEditor();
   renderSaving();
 }
-$('sPrev').onclick = () => { const a = S.sv.anchor; S.sv.anchor = new Date(a.getFullYear(), a.getMonth() - 1, 1); S.tEdit = false; loadSaving(); };
-$('sNext').onclick = () => { const a = S.sv.anchor; S.sv.anchor = new Date(a.getFullYear(), a.getMonth() + 1, 1); S.tEdit = false; loadSaving(); };
+$('sPrev').onclick = () => { const a = S.sv.anchor; S.sv.anchor = new Date(a.getFullYear(), a.getMonth() - 1, 1); S.tEdit = false; loadSaving(); play('a-prev', 'sLabel', 'savingBody'); };
+$('sNext').onclick = () => { const a = S.sv.anchor; S.sv.anchor = new Date(a.getFullYear(), a.getMonth() + 1, 1); S.tEdit = false; loadSaving(); play('a-next', 'sLabel', 'savingBody'); };
 
 // Net saved during a list of entries, per purpose and per place
 function savFlows(list) {
@@ -1920,7 +2068,8 @@ function renderSaving() {
   $('savingBody').innerHTML = h;
   $('tEditM').onclick = () => { S.tEdit = true; S.sv.scope = T.own ? mk : ''; loadSaving(); window.scrollTo(0, 0); };
   $('tEditY').onclick = () => { S.tEdit = true; S.sv.scope = y; loadSaving(); window.scrollTo(0, 0); };
-  document.querySelectorAll('[data-sw] button').forEach(b => b.onclick = () => { S.sv[b.parentNode.dataset.sw] = b.dataset.v; renderSaving(); });
+  document.querySelectorAll('[data-sw] button').forEach(b => b.onclick = () => { const id = b.parentNode.dataset.sw; S.sv[id] = b.dataset.v; renderSaving();
+    play('a-seg', document.querySelector('[data-sw="' + id + '"]').parentNode); });
 }
 function renderTargetEditor() {
   const a = S.sv.anchor, mk = monthKey(a), y = String(a.getFullYear()), lbl = MONTHS[a.getMonth()] + ' ' + y;
@@ -1957,6 +2106,7 @@ function renderTargetEditor() {
   if ($('tReset')) $('tReset').onclick = () => { if (confirm('Remove the targets of ' + lbl + ' and use the every-month targets?')) save({}, '✓ Using every-month targets'); };
 }
 function renderBudget() {
+  if (S.b.edit !== S.b.was) { S.b.was = S.b.edit; play('a-fade', 'budgetBody'); }
   if (S.b.edit) return renderBudgetEditor();
   const b = S.b.budget, { spent, E, catSum, T } = budgetTotals();
   const a = S.b.anchor, now = new Date(), mk = S.b.mk, curMk = monthKey(now);
@@ -1979,8 +2129,8 @@ function renderBudget() {
   h += '<div class="kpis" style="margin-top:10px">';
   if (mk === curMk) {
     const dayNum = now.getDate(), daysLeft = dim - dayNum + 1;
-    const safe = Math.max(left, 0) / daysLeft, proj = E / dayNum * dim;
-    h += '<div class="kpi"><div class="eyebrow">Safe / day</div><div class="v num ' + (left <= 0 ? 'exp' : 'inc') + '" style="font-size:18px">' + money(safe) +
+    const safe = Math.max(left, 0) / daysLeft * Math.min(7, daysLeft), proj = E / dayNum * dim;
+    h += '<div class="kpi"><div class="eyebrow">Safe / week</div><div class="v num ' + (left <= 0 ? 'exp' : 'inc') + '" style="font-size:18px">' + money(safe) +
       '</div><div class="sub">' + daysLeft + ' day' + (daysLeft > 1 ? 's' : '') + ' left</div></div>' +
       '<div class="kpi"><div class="eyebrow">Projected</div><div class="v num ' + (proj > T ? 'exp' : '') + '" style="font-size:18px">' + money(proj) +
       '</div><div class="sub">' + (proj > T ? 'over by ' + money(proj - T) : 'on track') + '</div></div>';

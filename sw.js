@@ -1,7 +1,7 @@
 // Service worker: keeps a copy of the app on the phone so it opens instantly and works offline.
 // Bump VERSION whenever you upload a new index.html, so phones pick up the update.
 const PREFIX = 'mybudget-fast-';                    // only caches with this prefix belong to this app
-const VERSION = PREFIX + '1.0.0';
+const VERSION = PREFIX + '1.1.0';
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
