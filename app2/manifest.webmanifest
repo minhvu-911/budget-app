@@ -1,0 +1,15 @@
+{
+  "id": "./?app=mybudget-firebase",
+  "name": "BudgetMama",
+  "short_name": "BMM",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f1ecee",
+  "theme_color": "#f1ecee",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
